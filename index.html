@@ -49,7 +49,7 @@ h1{font-size:1.3rem;margin:4px 0 10px}h2{font-size:1.05rem;margin:0 0 10px}h3{fo
 .progress{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin:8px 0}
 .progress>i{display:block;height:100%;background:var(--pri)}
 .progress.g>i{background:var(--ok)}
-input[type=text],input[type=number],input[type=date],select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
+input[type=text],input[type=password],input[type=number],input[type=date],select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit}
 .field{margin-bottom:12px}.field label{display:block;font-size:.85rem;margin-bottom:4px;color:var(--muted)}
 .flash{text-align:center;padding:20px 8px}
 .flash .kj{font-size:3rem;line-height:1.2}.flash .kn{font-size:1.7rem}.flash .ro{color:var(--muted)}
@@ -71,6 +71,10 @@ background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradien
 canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
 .toast{position:fixed;left:50%;bottom:92px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 14px;border-radius:10px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:20;max-width:90%;font-size:.9rem;text-align:center}
 .toast.show{opacity:1}
+body.auth nav.bottom,body.auth #streakBadge,body.exam nav.bottom{display:none}
+body.auth,body.exam{padding-bottom:20px}
+.opt.sel{border-color:var(--pri2);box-shadow:inset 0 0 0 2px var(--pri2);font-weight:700}
+.list .it.me{background:var(--soft);border-radius:10px;padding:10px 8px}
 .list .it{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);gap:10px}
 .list .it:last-child{border-bottom:none}
 .tag{font-size:.7rem;padding:2px 8px;border-radius:99px;background:var(--soft);color:var(--pri);white-space:nowrap}
@@ -99,14 +103,20 @@ a{color:var(--pri2)}
   <a href="#kana" data-r="kana"><span>あ</span>Kana</a>
   <a href="#vocab" data-r="vocab"><span>📇</span>Kosakata</a>
   <a href="#practice" data-r="practice"><span>🎧</span>Latihan</a>
-  <a href="#plan" data-r="plan"><span>🗓️</span>Rencana</a>
-  <a href="#more" data-r="more"><span>⚙️</span>Lainnya</a>
+  <a href="#ujian" data-r="ujian"><span>📝</span>Ujian</a>
+  <a href="#akun" data-r="akun"><span>👤</span>Akun</a>
 </nav>
 <div id="modal" class="modal hidden"></div>
 <div id="toast" class="toast"></div>
 
 <script>
 'use strict';
+/* =========================================================
+   ⚙️ KONFIGURASI — tempel URL Web App dari Apps Script
+   (Deploy → Kelola deployment → URL yang berakhiran /exec)
+   ========================================================= */
+const API_URL = 'ISI_URL_WEB_APP_DI_SINI';
+
 /* =========================================================
    NIHONGO DOJO – Tahap 1
    Kana Trainer + Kosakata SRS + Rencana 24 minggu
@@ -119,7 +129,8 @@ function addDays(str,n){ const p=str.split('-').map(Number); return todayStr(new
 function daysBetween(a,b){ const pa=a.split('-').map(Number),pb=b.split('-').map(Number); return Math.round((new Date(pb[0],pb[1]-1,pb[2])-new Date(pa[0],pa[1]-1,pa[2]))/86400000); }
 
 /* ---------- Penyimpanan ---------- */
-const KEY='nihongoDojo_v1';
+const KEY_BASE='nihongoDojo_v1';
+function lkey(){ return KEY_BASE+'_'+(USER?USER.uid:'guest'); }
 function DEFAULT_STATE(){ return {
   version:1, startDate:todayStr(), examDate:'',
   settings:{kanaTarget:20,newPerDay:10,quizLen:20,rate:0.8,romajiFront:true},
@@ -128,12 +139,12 @@ function DEFAULT_STATE(){ return {
 };}
 let S;
 function load(){
-  try{ const raw=localStorage.getItem(KEY); const def=DEFAULT_STATE();
+  try{ const raw=localStorage.getItem(lkey()); const def=DEFAULT_STATE();
     S=raw?Object.assign(def,JSON.parse(raw)):def;
     S.settings=Object.assign(DEFAULT_STATE().settings,S.settings||{});
   }catch(e){ S=DEFAULT_STATE(); }
 }
-function save(){ try{ localStorage.setItem(KEY,JSON.stringify(S)); }catch(e){} }
+function save(){ if(!S) return; S.updatedAt=Date.now(); try{ localStorage.setItem(lkey(),JSON.stringify(S)); }catch(e){} scheduleSync(); }
 function day(){ const t=todayStr(); if(!S.daily[t]) S.daily[t]={kana:0,cards:0,newCards:0}; return S.daily[t]; }
 function streak(){
   const act=x=>S.daily[x]&&(S.daily[x].kana+S.daily[x].cards+(S.daily[x].prac||0))>0;
@@ -386,13 +397,16 @@ function jsq(s){ return esc(JSON.stringify(s)); }
 function route(){ return (location.hash||'#home').slice(1).split('?')[0]; }
 function go(r){ if(route()===r) render(); else location.hash='#'+r; }
 function render(){
+  if(!USER) return;
   const r=route();
+  if(E&&!E.done&&r!=='ujian'){ location.hash='#ujian'; return; }
+  if(E&&E.done&&r!=='ujian') E=null;
   if(r!=='kana'&&Q){ stopTimer(); Q=null; }
   if(r!=='vocab'&&V){ V=null; }
   if(r!=='practice'&&P){ stopRec(); P=null; }
-  document.querySelectorAll('nav.bottom a').forEach(a=>a.classList.toggle('on',a.dataset.r===r));
+  const nr={plan:'akun',more:'akun',admin:'akun'}[r]||r; document.querySelectorAll('nav.bottom a').forEach(a=>a.classList.toggle('on',a.dataset.r===nr));
   const st=streak(); document.getElementById('streakBadge').textContent=st?('🔥 '+st+' hari'):'';
-  ({home:renderHome,kana:renderKana,vocab:renderVocab,practice:renderPractice,plan:renderPlan,more:renderMore}[r]||renderHome)();
+  ({home:renderHome,kana:renderKana,vocab:renderVocab,practice:renderPractice,ujian:renderExam,akun:renderAkun,admin:renderAdmin,plan:renderPlan,more:renderMore}[r]||renderHome)();
   window.scrollTo(0,0);
 }
 window.addEventListener('hashchange',render);
@@ -408,7 +422,7 @@ function renderHome(){
   const kanaDone=d.kana>=S.settings.kanaTarget;
   app.innerHTML=`
   <div class="card hero">
-    <div class="muted small">Minggu ${wk} dari 24 · Target: JFT-Basic (A2)</div>
+    <div class="muted small">Halo, ${esc((PROFILE&&PROFILE.name)||'')} 👋 · Minggu ${wk} dari 24</div>
     <h1 style="margin:4px 0">${esc(W.t)}</h1>
     <div class="muted small">${esc(W.f)}</div>
     <button class="btn big" style="margin-top:14px;background:#fff;color:#2c3e7a;border:none" onclick="startDaily()">▶ Mulai Sesi Hari Ini</button>
@@ -424,6 +438,8 @@ function renderHome(){
     <button class="btn" onclick="pracTab='listen';go('practice')">🎧 Listening</button>
     <button class="btn" onclick="pracTab='speak';go('practice')">🎤 Speaking</button>
     <button class="btn" onclick="pracTab='write';go('practice')">✍️ Writing</button></div></div>
+  <div class="card"><div class="row between"><div><h2 style="margin:0">📝 Ujian & Peringkat</h2><div class="muted small">Nilai terbaik masuk peringkat semua peserta</div></div>
+    <button class="btn pri" onclick="examTab='exam';go('ujian')">Buka</button></div></div>
   <div class="card">
     <h2>Penguasaan Kana</h2>
     <div class="row between small"><span>Hiragana</span><span>${hm.done}/${hm.total}</span></div>
@@ -817,7 +833,7 @@ function renderPracDone(){
 /* ================= RENCANA ================= */
 function renderPlan(){
   const cw=curWeek();
-  let html=`<h1>Rencana 24 Minggu</h1><p class="muted small">Dari nol sampai siap JFT-Basic (A2). Kurikulum utamanya buku <b>Irodori</b> (gratis dari Japan Foundation). Web ini dipakai untuk drill dan hafalan setiap hari. Mulai: ${S.startDate}.</p>`;
+  let html=`<div class="row between"><h1>Rencana 24 Minggu</h1><button class="btn" onclick="go('home')">← Beranda</button></div><p class="muted small">Dari nol sampai siap JFT-Basic (A2). Kurikulum utamanya buku <b>Irodori</b> (gratis dari Japan Foundation). Web ini dipakai untuk drill dan hafalan setiap hari. Mulai: ${S.startDate}.</p>`;
   PLAN.forEach((w,i)=>{ const n=i+1, done=w.tasks.every((_,j)=>S.plan[n+'-'+j]);
     html+=`<details class="week ${n===cw?'cur':''} ${done?'done':''}" ${n===cw?'open':''}><summary>${done?'✓ ':''}Minggu ${n}: ${esc(w.t)}${n===cw?' · <span class="tag">sekarang</span>':''}</summary>
     <div class="body"><p class="muted small" style="margin-top:0">${esc(w.f)}</p>${planTasks(n)}</div></details>`; });
@@ -828,7 +844,7 @@ function renderPlan(){
 /* ================= LAINNYA ================= */
 function renderMore(){
   const s=S.settings;
-  app.innerHTML=`<h1>Lainnya</h1>
+  app.innerHTML=`<div class="row between"><h1>Pengaturan</h1><button class="btn" onclick="go('akun')">← Akun</button></div>
   <div class="card"><h2>📚 Bahan belajar resmi (gratis)</h2>
    <ul class="small"><li><a href="https://www.irodori.jpf.go.jp/" target="_blank" rel="noopener">Irodori</a> – buku + audio dari Japan Foundation, dibuat untuk JFT-Basic. Pakai sebagai kurikulum utama.</li>
    <li><a href="https://www.jpf.go.jp/jft-basic/" target="_blank" rel="noopener">JFT-Basic (situs resmi)</a> – info ujian, jadwal, dan contoh soal.</li></ul></div>
@@ -865,8 +881,279 @@ function importData(inp){
 }
 function resetData(){ if(confirm('Hapus SEMUA progres? Tindakan ini tidak bisa dibatalkan.')){ S=DEFAULT_STATE(); save(); toast('Progres direset.'); go('home'); } }
 
+
+/* ================= LOGIN & SINKRON (Apps Script) ================= */
+let USER=null, PROFILE=null, TOKEN=null, syncT=null, loginMsg='';
+const TOKEN_KEY='nihongoDojo_token';
+const API_READY=!!API_URL&&!API_URL.includes('ISI_URL');
+function isAdmin(){ return !!(PROFILE&&PROFILE.role==='admin'); }
+function val(id){ const e=document.getElementById(id); return e?e.value:''; }
+async function api(action,data,opt){
+  let res;
+  try{ res=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({action,token:TOKEN},data||{})),keepalive:!!(opt&&opt.keepalive)}); }
+  catch(e){ throw new Error('Tidak bisa terhubung ke server. Cek koneksi internet.'); }
+  let j; try{ j=await res.json(); }catch(e){ throw new Error('Server tidak merespons dengan benar. Cek API_URL dan deployment Apps Script.'); }
+  if(!j.ok){
+    if(j.error==='AUTH'&&action!=='login'){ clearSession(); loginMsg='Sesi berakhir. Silakan masuk lagi.'; showLogin(); }
+    throw new Error(j.error||'Terjadi kendala.');
+  }
+  return j;
+}
+function clearSession(){ TOKEN=null; USER=null; PROFILE=null; try{ localStorage.removeItem(TOKEN_KEY); }catch(e){} }
+async function boot(){
+  if(!API_READY){ document.body.classList.add('auth');
+    app.innerHTML=`<div class="card" style="margin-top:30px"><h1>Setup belum selesai</h1><p class="small">Isi <b>API_URL</b> di bagian paling atas kode index.html dengan URL Web App dari Apps Script (berakhiran <b>/exec</b>), lalu upload ulang ke GitHub. Panduannya ada di README.md.</p></div>`; return; }
+  try{ TOKEN=localStorage.getItem(TOKEN_KEY); }catch(e){}
+  if(!TOKEN){ showLogin(); return; }
+  showLogin('',true);
+  try{ const j=await api('me'); await enter(j.profile); }
+  catch(e){ if(!document.getElementById('lu')){ loginMsg=e.message==='AUTH'?'':e.message; clearSession(); showLogin(); } }
+}
+async function enter(profile){
+  PROFILE=profile; USER={uid:profile.uid};
+  await loadProgress();
+  document.body.classList.remove('auth'); render();
+}
+function showLogin(msg,loading){
+  msg=msg||loginMsg; loginMsg='';
+  document.body.classList.add('auth'); document.body.classList.remove('exam');
+  stopTimer(); Q=null; V=null; P=null; if(E&&E.timer) clearInterval(E.timer); E=null;
+  app.innerHTML=`<div style="max-width:380px;margin:36px auto 0">
+   <div style="text-align:center;margin-bottom:18px"><div class="logo" style="width:64px;height:64px;font-size:2rem;margin:0 auto 10px;border-radius:16px">道</div>
+   <h1 style="margin:0">Nihongo Dojo</h1><p class="muted small">Masuk dengan akun yang diberikan admin</p></div>
+   <div class="card">${loading?'<p class="muted" style="text-align:center">Memuat akun...</p>':`
+    <div class="field"><label>Username</label><input type="text" id="lu" autocomplete="username" autocapitalize="off" spellcheck="false"></div>
+    <div class="field"><label>Password</label><input type="password" id="lp" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()"></div>
+    <div id="lerr" class="small" style="color:var(--bad);min-height:20px;margin-bottom:6px">${esc(msg||'')}</div>
+    <button class="btn pri big" id="lbtn" onclick="doLogin()">Masuk</button>
+    <p class="muted small" style="margin-bottom:0">Belum punya akun? Minta ke admin.</p>`}</div></div>`;
+}
+async function doLogin(){
+  const u=val('lu'), p=val('lp'), err=document.getElementById('lerr'), b=document.getElementById('lbtn');
+  if(!u.trim()||!p){ err.textContent='Isi username dan password.'; return; }
+  b.disabled=true; b.textContent='Memeriksa...';
+  try{ const j=await api('login',{username:u,password:p}); TOKEN=j.token; try{ localStorage.setItem(TOKEN_KEY,TOKEN); }catch(e){} await enter(j.profile); }
+  catch(e){ err.textContent=e.message; b.disabled=false; b.textContent='Masuk'; }
+}
+async function logout(){ if(!confirm('Keluar dari akun?')) return; await flushSync(); api('logout').catch(()=>{}); clearSession(); showLogin(); }
+async function loadProgress(){
+  load();
+  try{ const r=await api('getProgress');
+    if(r.data&&(r.updatedAt||0)>(S.updatedAt||0)){ const o=JSON.parse(r.data); const def=DEFAULT_STATE(); S=Object.assign(def,o); S.settings=Object.assign(DEFAULT_STATE().settings,o.settings||{});
+      try{ localStorage.setItem(lkey(),JSON.stringify(S)); }catch(e){} }
+  }catch(e){ if(TOKEN) toast('Progres online belum bisa dimuat, memakai data di perangkat ini.'); }
+}
+function scheduleSync(){ if(!USER||!TOKEN) return; clearTimeout(syncT); syncT=setTimeout(flushSync,5000); }
+function flushSync(){ clearTimeout(syncT); if(!USER||!TOKEN||!S) return Promise.resolve();
+  return api('saveProgress',{data:JSON.stringify(S),updatedAt:S.updatedAt||Date.now()},{keepalive:true}).catch(()=>{}); }
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden'&&syncT) flushSync(); });
+
+/* ================= AKUN SAYA ================= */
+function fmtDate(ms){ const d=new Date(ms); return d.toLocaleDateString('id-ID',{day:'numeric',month:'short',year:'numeric'})+' '+d.toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'}); }
+function fmtDur(s){ s=Math.round(s||0); return Math.floor(s/60)+' mnt '+(s%60)+' dtk'; }
+function renderAkun(){
+  const hm=masteryOf('h'),km=masteryOf('k'), learned=VOCAB.filter(v=>S.srs[v.id]).length;
+  let totK=0; Object.values(S.kana).forEach(s=>totK+=s.c+s.w);
+  let prac=0, active=0; Object.values(S.daily).forEach(x=>{ prac+=x.prac||0; if(x.kana+x.cards+(x.prac||0)>0) active++; });
+  const last7=[...Array(7)].map((_,i)=>addDays(todayStr(),i-6));
+  const vals=last7.map(d=>{ const x=S.daily[d]; return x?x.kana+x.cards+(x.prac||0)*10:0; }), mx=Math.max(1,...vals);
+  app.innerHTML=`<h1>Akun Saya</h1>
+  <div class="card"><div class="row" style="flex-wrap:nowrap;gap:12px"><div class="logo" style="width:52px;height:52px;font-size:1.4rem;border-radius:50%;flex:none">${esc((PROFILE.name||'?').trim()[0]||'?').toUpperCase()}</div>
+   <div><b style="font-size:1.1rem">${esc(PROFILE.name||'')}</b><div class="muted small">@${esc(PROFILE.username||'')} · ${isAdmin()?'Admin':'Peserta'}</div></div></div></div>
+  <div class="card"><h2>Statistik latihan</h2><p class="muted small" style="margin-top:-6px">Hanya untuk kamu (dan admin). Latihan tidak masuk peringkat.</p>
+   <div class="grid" style="margin-bottom:6px">
+    <div class="stat"><span class="muted small">Hari aktif</span><b>${active}</b></div>
+    <div class="stat"><span class="muted small">Streak</span><b>🔥 ${streak()}</b></div>
+    <div class="stat"><span class="muted small">Soal kana dijawab</span><b>${totK}</b></div>
+    <div class="stat"><span class="muted small">Kana dikuasai</span><b>${hm.done+km.done}/${hm.total+km.total}</b></div>
+    <div class="stat"><span class="muted small">Kosakata dipelajari</span><b>${learned}/${VOCAB.length}</b></div>
+    <div class="stat"><span class="muted small">Sesi latihan skill</span><b>${prac}</b></div></div>
+   <h3>Aktivitas 7 hari terakhir</h3>
+   <div style="display:flex;gap:6px;align-items:flex-end;height:90px">${vals.map((v,i)=>`<div style="flex:1;text-align:center"><div style="height:${Math.round(v/mx*70)}px;min-height:3px;background:var(--pri);border-radius:6px 6px 0 0"></div><div class="small muted">${new Date(last7[i]+'T00:00').toLocaleDateString('id-ID',{weekday:'short'})}</div></div>`).join('')}</div></div>
+  <div class="card"><h2>Riwayat ujian</h2><div id="ehist" class="list"><p class="muted small">Memuat...</p></div></div>
+  <div class="card"><h2>Ganti password</h2>
+   <div class="field"><label>Password sekarang</label><input type="password" id="pw0" autocomplete="current-password"></div>
+   <div class="field"><label>Password baru (min. 6 karakter)</label><input type="password" id="pw1" autocomplete="new-password"></div>
+   <div class="field"><label>Ulangi password baru</label><input type="password" id="pw2" autocomplete="new-password"></div>
+   <div id="pwmsg" class="small" style="min-height:20px"></div><button class="btn" id="pwbtn" onclick="changePw()">Simpan password</button></div>
+  <div class="card"><div class="row">${isAdmin()?`<button class="btn pri" onclick="go('admin')">🛠️ Panel Admin</button>`:''}
+   <button class="btn" onclick="go('plan')">🗓️ Rencana</button><button class="btn" onclick="go('more')">⚙️ Pengaturan</button>
+   <button class="btn" style="color:var(--bad)" onclick="logout()">Keluar</button></div></div>`;
+  loadExamHist();
+}
+async function loadExamHist(){
+  const el=()=>document.getElementById('ehist');
+  try{ const j=await api('myExams');
+    if(!el()) return;
+    el().innerHTML=!j.exams.length?'<p class="muted small">Belum pernah ikut ujian. Coba di menu Ujian.</p>':j.exams.map(x=>{
+      return `<div class="it"><div><b>${x.pct}%</b> <span class="small muted">(${x.score}/${x.total})</span><div class="small muted">${fmtDate(x.at)} · ${fmtDur(x.durationSec)}</div></div>
+      <div class="small muted" style="text-align:right">${Object.entries(x.sections||{}).map(([k,v])=>esc(k)+' '+v.b+'/'+v.t).join('<br>')}</div></div>`; }).join('');
+  }catch(e){ if(el()) el().innerHTML='<p class="small" style="color:var(--bad)">Gagal memuat riwayat ujian.</p>'; }
+}
+async function changePw(){
+  const o=val('pw0'),a=val('pw1'),b=val('pw2'),m=document.getElementById('pwmsg'),btn=document.getElementById('pwbtn');
+  m.style.color='var(--bad)';
+  if(!o||!a){ m.textContent='Isi semua kolom.'; return; } if(a.length<6){ m.textContent='Password baru minimal 6 karakter.'; return; } if(a!==b){ m.textContent='Password baru tidak sama.'; return; }
+  btn.disabled=true;
+  try{ await api('changePassword',{oldPassword:o,newPassword:a});
+    m.style.color='var(--ok)'; m.textContent='Password berhasil diganti ✓'; ['pw0','pw1','pw2'].forEach(id=>document.getElementById(id).value=''); }
+  catch(e){ m.textContent=e.message; }
+  btn.disabled=false;
+}
+
+/* ================= PANEL ADMIN ================= */
+function renderAdmin(){
+  if(!isAdmin()){ go('akun'); return; }
+  app.innerHTML=`<div class="row between"><h1>Panel Admin</h1><button class="btn" onclick="go('akun')">← Akun</button></div>
+  <div class="card"><h2>Buat akun baru</h2>
+   <div class="field"><label>Nama lengkap</label><input type="text" id="an"></div>
+   <div class="field"><label>Username (huruf kecil, angka, titik, garis bawah)</label><input type="text" id="au" autocapitalize="off" spellcheck="false" placeholder="mis. budi.s"></div>
+   <div class="field"><label>Password awal (min. 6 karakter)</label><input type="text" id="ap" autocapitalize="off" spellcheck="false"></div>
+   <div id="amsg" class="small" style="min-height:20px"></div>
+   <button class="btn pri big" id="abtn" onclick="createAccount()">Buat Akun</button>
+   <p class="muted small">Kirim username & password ke orangnya. Setelah masuk, mereka bisa ganti password sendiri di menu Akun. Kalau ada yang lupa password, pakai tombol Reset di daftar akun.</p></div>
+  <div class="card"><div class="row between"><h2 style="margin:0">Daftar akun</h2><button class="btn" onclick="loadUsers()">↻</button></div><div id="ulist" class="list" style="margin-top:8px"><p class="muted small">Memuat...</p></div></div>`;
+  loadUsers();
+}
+async function createAccount(){
+  const name=val('an').trim(), un=val('au').trim().toLowerCase(), pw=val('ap'), m=document.getElementById('amsg'), b=document.getElementById('abtn');
+  m.style.color='var(--bad)';
+  if(!name||!un||!pw){ m.textContent='Isi nama, username, dan password.'; return; }
+  if(!/^[a-z0-9._]{3,30}$/.test(un)){ m.textContent='Username 3–30 karakter: huruf kecil, angka, titik, atau garis bawah.'; return; }
+  if(pw.length<6){ m.textContent='Password minimal 6 karakter.'; return; }
+  b.disabled=true; b.textContent='Membuat...';
+  try{
+    await api('createUser',{name,username:un,password:pw});
+    const info='Akun Nihongo Dojo\nLink: '+location.origin+location.pathname+'\nUsername: '+un+'\nPassword: '+pw;
+    m.style.color='var(--ok)';
+    m.innerHTML=`Akun <b>${esc(name)}</b> dibuat ✓<br><textarea id="ainfo" readonly style="width:100%;height:80px;margin-top:6px;font:inherit;border-radius:10px;border:1px solid var(--line);padding:8px;background:var(--card);color:var(--ink)">${esc(info)}</textarea>
+      <button class="btn" onclick="copyInfo()">📋 Salin untuk dikirim</button>`;
+    ['an','au','ap'].forEach(id=>document.getElementById(id).value=''); loadUsers();
+  }catch(e){ m.textContent=e.message; }
+  b.disabled=false; b.textContent='Buat Akun';
+}
+function copyInfo(){ const t=document.getElementById('ainfo'); t.select(); try{ navigator.clipboard.writeText(t.value).then(()=>toast('Tersalin ✓')); }catch(e){ document.execCommand('copy'); toast('Tersalin ✓'); } }
+async function loadUsers(){
+  const el=document.getElementById('ulist'); if(!el) return;
+  try{ const j=await api('listUsers');
+    if(!document.getElementById('ulist')) return;
+    el.innerHTML=j.users.map(u=>`<div class="it"><div><b>${esc(u.name||'-')}</b> ${u.role==='admin'?'<span class="tag">admin</span>':''}
+        <div class="small muted">@${esc(u.username||'')} · ${u.active?'aktif':'<span style="color:var(--bad)">nonaktif</span>'}${u.best?' · terbaik '+u.best.pct+'% ('+u.best.attempts+'x)':''}</div></div>
+        <div class="row" style="flex-wrap:nowrap;gap:6px"><button class="btn" style="padding:8px 10px" onclick='resetPw(${jsq(u.uid)},${jsq(u.name)})'>Reset</button>
+        ${u.role==='admin'?'':`<button class="btn" style="padding:8px 10px" onclick='toggleActive(${jsq(u.uid)},${!u.active})'>${u.active?'Nonaktifkan':'Aktifkan'}</button>`}</div></div>`).join('')||'<p class="muted small">Belum ada akun.</p>';
+  }catch(e){ el.innerHTML=`<p class="small" style="color:var(--bad)">Gagal memuat: ${esc(e.message||'')}</p>`; }
+}
+async function toggleActive(uid,on){
+  if(!on&&!confirm('Nonaktifkan akun ini? Orangnya tidak bisa masuk lagi dan namanya hilang dari peringkat.')) return;
+  try{ await api('setActive',{uid,active:on}); toast(on?'Akun diaktifkan':'Akun dinonaktifkan'); loadUsers(); }catch(e){ toast('Gagal: '+e.message); }
+}
+async function resetPw(uid,name){
+  const pw=prompt('Password baru untuk '+name+' (min. 6 karakter):'); if(pw===null) return;
+  if(pw.length<6){ toast('Password minimal 6 karakter.'); return; }
+  try{ await api('resetPassword',{uid,newPassword:pw}); alert('Password '+name+' sudah diganti.\nPassword baru: '+pw+'\nKirimkan ke orangnya.'); }catch(e){ toast('Gagal: '+e.message); }
+}
+
+/* ================= UJIAN & PERINGKAT ================= */
+let E=null, examTab='exam';
+const EXAM_CFG={minutes:25,maxPlays:2};
+function uniqOpts(correct,pool,n){ const out=[correct]; for(const x of shuffle(pool)){ if(!out.includes(x)) out.push(x); if(out.length===n) break; } return shuffle(out); }
+function buildExam(){
+  const qs=[], rows=ROWS.filter(r=>r.g!=='Tambahan');
+  const cells=shuffle(rows.flatMap(r=>cellsOf(r,'h').filter(Boolean)).concat(rows.flatMap(r=>cellsOf(r,'k').filter(Boolean))));
+  const romaPool=[...new Set(cells.map(c=>c[1]))], seen=new Set();
+  for(const c of cells){ if(seen.has(c[1])) continue; seen.add(c[1]); qs.push({sec:'Huruf',show:c[0],q:'Bagaimana cara membaca huruf ini?',opts:uniqOpts(c[1],romaPool,4),ans:c[1]}); if(qs.length===10) break; }
+  const mPool=[...new Set(VOCAB.map(v=>v.m))], ws=shuffle(VOCAB);
+  ws.slice(0,10).forEach(v=>qs.push({sec:'Kosakata',show:v.k||v.j,sub:v.k?v.j:'',q:'Apa arti kata ini?',opts:uniqOpts(v.m,mPool,4),ans:v.m,word:v}));
+  ws.slice(10,20).forEach(v=>qs.push({sec:'Mendengar',audio:v.j,q:'Dengarkan, lalu pilih artinya.',opts:uniqOpts(v.m,mPool,4),ans:v.m,word:v,plays:0}));
+  return qs;
+}
+function renderExam(){
+  if(E) return E.done?renderExamResult():renderExamQ();
+  let html=`<h1>Ujian</h1><div class="seg">${[['exam','📝 Ujian'],['rank','🏆 Peringkat']].map(([k,l])=>`<button class="${examTab===k?'on':''}" onclick="examTab='${k}';renderExam()">${l}</button>`).join('')}</div>`;
+  if(examTab==='exam') html+=`<div class="card"><h2>Simulasi Ujian</h2>
+    <ul class="small"><li><b>30 soal:</b> 10 Huruf, 10 Kosakata, 10 Mendengar</li><li><b>Waktu 25 menit</b>, otomatis dikumpulkan saat waktu habis</li>
+    <li>Soal <b>tidak bisa kembali</b> setelah dijawab</li><li>Audio soal mendengar maksimal <b>${EXAM_CFG.maxPlays} kali</b> putar</li>
+    <li><b>Nilai terbaikmu masuk peringkat</b> dan bisa dilihat semua peserta</li></ul>
+    <p class="muted small">Latihan biasa (Kana, Kosakata, Latihan) tidak masuk peringkat, hanya tercatat di Akun.</p>
+    <button class="btn pri big" onclick="startExam()">Mulai Ujian</button></div>`;
+  else html+=`<div class="card"><div class="row between"><h2 style="margin:0">Peringkat Peserta</h2><button class="btn" onclick="loadRank()">↻</button></div>
+    <p class="muted small">Diurutkan dari nilai terbaik. Kalau nilainya sama, yang lebih cepat di atas.</p><div id="rlist" class="list"><p class="muted small">Memuat...</p></div></div>`;
+  app.innerHTML=html;
+  if(examTab==='rank') loadRank();
+}
+async function loadRank(){
+  const el=document.getElementById('rlist'); if(!el) return;
+  try{ const rows=(await api('leaderboard')).rows;
+    if(!document.getElementById('rlist')) return;
+    el.innerHTML=rows.length?rows.map((r,i)=>`<div class="it ${r.uid===USER.uid?'me':''}"><div class="row" style="flex-wrap:nowrap;gap:10px">
+      <b style="width:34px;text-align:center;font-size:1.15rem">${i<3?['🥇','🥈','🥉'][i]:i+1}</b>
+      <div><b>${esc(r.name)}${r.uid===USER.uid?' (kamu)':''}</b><div class="small muted">${r.attempts}x ujian · ${fmtDur(r.bestTime)}</div></div></div>
+      <b style="font-size:1.2rem">${r.bestPct}%</b></div>`).join(''):'<p class="muted small">Belum ada yang ikut ujian. Jadilah yang pertama!</p>';
+  }catch(e){ el.innerHTML=`<p class="small" style="color:var(--bad)">Gagal memuat peringkat: ${esc(e.message||'')}</p>`; }
+}
+function startExam(){
+  if(!confirm('Mulai ujian sekarang? Waktu 25 menit dan soal tidak bisa diulang. Hasilnya masuk peringkat.')) return;
+  const now=Date.now();
+  E={qs:buildExam(),i:0,sel:null,ans:[],start:now,endAt:now+EXAM_CFG.minutes*60000,done:false};
+  E.timer=setInterval(examTick,500); document.body.classList.add('exam'); go('ujian');
+}
+function mmss(ms){ const s=Math.max(0,Math.ceil(ms/1000)); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'); }
+function examTick(){ if(!E||E.done) return; const left=E.endAt-Date.now(); const t=document.getElementById('etm'); if(t){ t.textContent=mmss(left); if(left<60000) t.style.color='var(--bad)'; } if(left<=0) finishExam(true); }
+function renderExamQ(){
+  const q=E.qs[E.i], last=E.i===E.qs.length-1;
+  let prompt;
+  if(q.audio) prompt=`<div style="text-align:center;margin:8px 0 16px"><button class="icon" id="eplay" style="width:96px;height:96px;font-size:2.4rem" onclick="examPlay()">🔊</button>
+    <div class="small muted" id="eplays" style="margin-top:6px">Sisa putar: ${EXAM_CFG.maxPlays-q.plays}</div></div>`;
+  else prompt=`<div class="qbig" style="font-size:${q.sec==='Huruf'?'4.5rem':'2.6rem'};margin-bottom:${q.sub?'4px':'16px'}">${q.show}</div>${q.sub?`<div style="text-align:center;font-size:1.3rem;margin-bottom:14px">${q.sub}</div>`:''}`;
+  app.innerHTML=`<div class="row between"><span class="tag">${q.sec}</span><b>⏱ <span id="etm">${mmss(E.endAt-Date.now())}</span></b></div>
+  <div class="small muted" style="margin-top:6px">Soal ${E.i+1} dari ${E.qs.length}</div><div class="progress"><i style="width:${E.i/E.qs.length*100}%"></i></div>
+  <div class="card"><p class="small" style="margin-top:0;text-align:center">${q.q}</p>${prompt}
+   <div class="opts" style="grid-template-columns:${q.sec==='Huruf'?'1fr 1fr':'1fr'}">${q.opts.map((o,i)=>`<button class="btn opt" style="font-size:${q.sec==='Huruf'?'1.4rem':'1rem'};padding:${q.sec==='Huruf'?'16px':'12px'}" id="eo${i}" onclick="examSel(${i})">${esc(o)}</button>`).join('')}</div></div>
+  <button class="btn pri big" id="enext" disabled onclick="examNext()">${last?'Selesai & Kumpulkan':'Jawab & Lanjut ▶'}</button>`;
+  if(q.audio&&q.plays===0) setTimeout(()=>{ if(E&&!E.done&&E.qs[E.i]===q&&q.plays===0) examPlay(); },300);
+}
+function examPlay(){ if(!E||E.done) return; const q=E.qs[E.i]; if(!q||!q.audio) return; if(q.plays>=EXAM_CFG.maxPlays){ toast('Batas putar audio sudah habis.'); return; }
+  q.plays++; speak(q.audio); const l=document.getElementById('eplays'); if(l) l.textContent='Sisa putar: '+(EXAM_CFG.maxPlays-q.plays);
+  if(q.plays>=EXAM_CFG.maxPlays){ const b=document.getElementById('eplay'); if(b) b.style.opacity=.4; } }
+function examSel(i){ E.sel=i; E.qs[E.i].opts.forEach((_,j)=>document.getElementById('eo'+j).classList.toggle('sel',j===i)); document.getElementById('enext').disabled=false; }
+function examNext(){ if(E.sel===null) return; E.ans[E.i]=E.qs[E.i].opts[E.sel]; E.i++; E.sel=null; if(E.i>=E.qs.length) finishExam(false); else renderExamQ(); }
+function finishExam(timeout){
+  if(!E||E.done) return; E.done=true; clearInterval(E.timer); document.body.classList.remove('exam');
+  const sections={}; let score=0;
+  E.qs.forEach((q,i)=>{ const s=sections[q.sec]||(sections[q.sec]={b:0,t:0}); s.t++; if(E.ans[i]===q.ans){ s.b++; score++; } });
+  const total=E.qs.length, pct=Math.round(score/total*100), durationSec=Math.min(EXAM_CFG.minutes*60,Math.round((Date.now()-E.start)/1000));
+  E.result={score,total,pct,sections,durationSec,at:Date.now(),timeout};
+  if(route()!=='ujian') location.hash='#ujian'; else renderExamResult();
+  saveExam();
+}
+async function saveExam(){
+  const r=E.result, st=()=>document.getElementById('esave');
+  try{
+    const j=await api('submitExam',{result:{score:r.score,total:r.total,pct:r.pct,sections:r.sections,durationSec:r.durationSec}});
+    E.saved=j.better?'Tersimpan ✓ Ini nilai terbaik barumu di peringkat!':'Tersimpan ✓ Nilai terbaikmu di peringkat tetap '+j.bestPct+'%.';
+  }catch(e){ E.saved='ERR'; }
+  if(st()) st().innerHTML=saveMsg();
+}
+function saveMsg(){ if(!E.saved) return '<span class="muted">Menyimpan hasil...</span>';
+  if(E.saved==='ERR') return '<span style="color:var(--bad)">Gagal menyimpan (cek internet).</span> <button class="btn" onclick="E.saved=null;document.getElementById(\'esave\').innerHTML=saveMsg();saveExam()">Coba lagi</button>';
+  return '<span style="color:var(--ok)">'+esc(E.saved)+'</span>'; }
+function renderExamResult(){
+  const r=E.result;
+  const wrong=E.qs.map((q,i)=>({q,a:E.ans[i]})).filter(x=>x.a!==x.q.ans);
+  app.innerHTML=`<div class="card" style="text-align:center"><h1>${r.timeout?'Waktu habis!':'Ujian selesai!'}</h1>
+    <div class="qbig" style="font-size:3.4rem;margin:4px 0">${r.pct}%</div><div>${r.score} dari ${r.total} benar · ${fmtDur(r.durationSec)}</div>
+    <div class="small" id="esave" style="margin-top:10px">${saveMsg()}</div></div>
+  <div class="card"><h2>Nilai per bagian</h2>${Object.entries(r.sections).map(([k,v])=>`<div class="row between small"><span>${k}</span><span>${v.b}/${v.t}</span></div><div class="progress g"><i style="width:${v.b/v.t*100}%"></i></div>`).join('')}</div>
+  ${wrong.length?`<div class="card"><h2>Pembahasan soal yang salah</h2><div class="list">${wrong.map(({q,a})=>`<div class="it" style="display:block">
+    <div><span class="tag">${q.sec}</span> <b style="font-size:1.2rem">${q.audio?'🔊 '+q.word.j:esc(q.show)}</b>${q.word?` <span class="small muted">${esc(q.word.r)}</span>`:''}
+    ${q.word?` <button class="icon" style="width:30px;height:30px;font-size:.8rem" onclick='speak(${jsq(q.word.j)})'>🔊</button>`:''}</div>
+    <div class="small" style="color:var(--bad)">Jawabanmu: ${a==null?'(tidak dijawab)':esc(a)}</div><div class="small" style="color:var(--ok)">Benar: ${esc(q.ans)}</div></div>`).join('')}</div></div>`:''}
+  <div class="row"><button class="btn pri" onclick="E=null;examTab='rank';renderExam()">🏆 Lihat Peringkat</button><button class="btn" onclick="E=null;go('home')">Beranda</button></div>`;
+}
+window.addEventListener('beforeunload',e=>{ if(E&&!E.done){ e.preventDefault(); e.returnValue=''; } });
+
 /* ---------- Mulai ---------- */
-load(); save(); render();
+boot();
 </script>
 </body>
 </html>
