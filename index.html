@@ -98,6 +98,7 @@ a{color:var(--pri2)}
   <a href="#home" data-r="home"><span>🏠</span>Beranda</a>
   <a href="#kana" data-r="kana"><span>あ</span>Kana</a>
   <a href="#vocab" data-r="vocab"><span>📇</span>Kosakata</a>
+  <a href="#practice" data-r="practice"><span>🎧</span>Latihan</a>
   <a href="#plan" data-r="plan"><span>🗓️</span>Rencana</a>
   <a href="#more" data-r="more"><span>⚙️</span>Lainnya</a>
 </nav>
@@ -135,7 +136,7 @@ function load(){
 function save(){ try{ localStorage.setItem(KEY,JSON.stringify(S)); }catch(e){} }
 function day(){ const t=todayStr(); if(!S.daily[t]) S.daily[t]={kana:0,cards:0,newCards:0}; return S.daily[t]; }
 function streak(){
-  const act=x=>S.daily[x]&&(S.daily[x].kana+S.daily[x].cards)>0;
+  const act=x=>S.daily[x]&&(S.daily[x].kana+S.daily[x].cards+(S.daily[x].prac||0))>0;
   let n=0,d=todayStr(); if(!act(d)) d=addDays(d,-1);
   while(act(d)){ n++; d=addDays(d,-1); } return n;
 }
@@ -367,9 +368,9 @@ function curWeek(){ return Math.min(24,Math.max(1,Math.floor(daysBetween(S.start
 let jaVoice=null,warned=false;
 function pickVoice(){ if(!('speechSynthesis' in window)) return; const vs=speechSynthesis.getVoices(); jaVoice=vs.find(v=>/ja[-_]JP/i.test(v.lang))||vs.find(v=>/^ja/i.test(v.lang))||null; }
 if('speechSynthesis' in window){ pickVoice(); speechSynthesis.onvoiceschanged=pickVoice; }
-function speak(text){
+function speak(text,rate){
   if(!('speechSynthesis' in window)){ warnVoice(); return; }
-  try{ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.lang='ja-JP'; if(jaVoice) u.voice=jaVoice; u.rate=+S.settings.rate||0.8; speechSynthesis.speak(u);
+  try{ speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.lang='ja-JP'; if(jaVoice) u.voice=jaVoice; u.rate=rate||+S.settings.rate||0.8; speechSynthesis.speak(u);
     if(!jaVoice&&speechSynthesis.getVoices().length) warnVoice(); }catch(e){}
 }
 function warnVoice(){ if(warned) return; warned=true; toast('Suara bahasa Jepang belum ada di perangkat ini. Coba pakai Chrome, atau pasang suara Jepang di pengaturan Text-to-Speech HP.',5000); }
@@ -388,9 +389,10 @@ function render(){
   const r=route();
   if(r!=='kana'&&Q){ stopTimer(); Q=null; }
   if(r!=='vocab'&&V){ V=null; }
+  if(r!=='practice'&&P){ stopRec(); P=null; }
   document.querySelectorAll('nav.bottom a').forEach(a=>a.classList.toggle('on',a.dataset.r===r));
   const st=streak(); document.getElementById('streakBadge').textContent=st?('🔥 '+st+' hari'):'';
-  ({home:renderHome,kana:renderKana,vocab:renderVocab,plan:renderPlan,more:renderMore}[r]||renderHome)();
+  ({home:renderHome,kana:renderKana,vocab:renderVocab,practice:renderPractice,plan:renderPlan,more:renderMore}[r]||renderHome)();
   window.scrollTo(0,0);
 }
 window.addEventListener('hashchange',render);
@@ -418,6 +420,10 @@ function renderHome(){
     <div class="stat"><span class="muted small">Kartu hari ini</span><b>${d.cards}</b><span class="small muted">${due} jatuh tempo</span></div>
     <div class="stat">${exam!==null?`<span class="muted small">Ujian</span><b>${exam>=0?exam:0}</b><span class="small muted">hari lagi</span>`:`<span class="muted small">Kosakata</span><b>${learned}/${VOCAB.length}</b><span class="small muted">sudah dipelajari</span>`}</div>
   </div>
+  <div class="card"><h2>Latihan 3 skill</h2><div class="row">
+    <button class="btn" onclick="pracTab='listen';go('practice')">🎧 Listening</button>
+    <button class="btn" onclick="pracTab='speak';go('practice')">🎤 Speaking</button>
+    <button class="btn" onclick="pracTab='write';go('practice')">✍️ Writing</button></div></div>
   <div class="card">
     <h2>Penguasaan Kana</h2>
     <div class="row between small"><span>Hiragana</span><span>${hm.done}/${hm.total}</span></div>
@@ -491,7 +497,7 @@ function kanaSelector(sc){
   }
   html+=`<p class="muted small">${pool.length} huruf terpilih.</p></div>`;
   if(!drill){
-    html+=`<div class="card"><h2>2. Pilih mode</h2><div class="chips">${[['k2r','Kana → Romaji'],['r2k','Romaji → Kana'],['type','Ketik romaji']].map(([k,l])=>`<button class="chip ${sel.mode===k?'on':''}" onclick="S.kanaSel.mode='${k}';save();renderKana()">${l}</button>`).join('')}</div>
+    html+=`<div class="card"><h2>2. Pilih mode</h2><div class="chips">${[['k2r','Kana → Romaji'],['r2k','Romaji → Kana'],['listen','🔊 Dengar → Kana'],['type','Ketik romaji']].map(([k,l])=>`<button class="chip ${sel.mode===k?'on':''}" onclick="S.kanaSel.mode='${k}';save();renderKana()">${l}</button>`).join('')}</div>
     <p class="muted small">Mulai dari "Kana → Romaji". Kalau sudah lancar, pakai "Ketik romaji" karena lebih menguji ingatan.</p></div>
     <button class="btn pri big" ${pool.length?'':'disabled'} onclick="startQuiz()">Mulai Kuis (${S.settings.quizLen} soal)</button>`;
   } else {
@@ -536,20 +542,22 @@ function nextQ(first){
   if(!first) renderQuestion();
 }
 function renderQuestion(){
-  const c=Q.cur, r2k=Q.mode==='r2k';
+  const c=Q.cur, r2k=Q.mode==='r2k', ls=Q.mode==='listen';
   const head=Q.timed?`⏱ <span id="tm">${Math.max(0,Math.ceil((Q.endAt-Date.now())/1000))}</span> dtk · ✓ ${Q.score}`:`${Q.i+1} / ${Q.items.length}`;
-  let body=`<div class="qbig" style="${r2k?'font-size:3.2rem':''}">${r2k?c[1]:c[0]}</div>`;
+  let body=ls?`<div style="text-align:center;margin:6px 0 18px"><button class="icon" style="width:96px;height:96px;font-size:2.4rem" onclick='speak(${jsq(c[0])})'>🔊</button><div class="muted small" style="margin-top:6px">Dengarkan, lalu pilih hurufnya</div></div>`
+    :`<div class="qbig" style="${r2k?'font-size:3.2rem':''}">${r2k?c[1]:c[0]}</div>`;
   if(Q.mode==='type'){
     body+=`<input type="text" id="ans" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ketik romaji, mis. shi" onkeydown="if(event.key==='Enter')submitType()">
     <button class="btn pri big" style="margin-top:10px" onclick="submitType()">Jawab</button>`;
   } else {
-    body+=`<div class="opts">${Q.opts.map((o,i)=>`<button class="btn opt" id="o${i}" onclick="choose(${i})">${r2k?o[0]:o[1]}</button>`).join('')}</div>`;
+    body+=`<div class="opts">${Q.opts.map((o,i)=>`<button class="btn opt" id="o${i}" onclick="choose(${i})">${(r2k||ls)?o[0]:o[1]}</button>`).join('')}</div>`;
   }
   app.innerHTML=`<div class="row between" style="margin-bottom:6px"><button class="btn" onclick="quitQ()">✕ Keluar</button><b>${head}</b></div>
   ${Q.timed?'':`<div class="progress"><i style="width:${Q.i/Q.items.length*100}%"></i></div>`}
   <div class="card">${body}<div id="fb" class="fb"></div></div>
   ${Q.daily?'<p class="muted small" style="text-align:center">Sesi harian · bagian 1: kana</p>':''}`;
   const a=document.getElementById('ans'); if(a) a.focus();
+  if(ls) setTimeout(()=>speak(c[0]),150);
 }
 function record(ok){
   const c=Q.cur, st=S.kana[c[0]]||{c:0,w:0,s:0};
@@ -601,15 +609,19 @@ function openWrite(ch,rom){
    <div class="row"><button class="btn" onclick='speak(${jsq(ch)})'>🔊 Dengar</button><button class="btn" onclick="toggleGhost(this)">Sembunyikan contoh</button><button class="btn" onclick="clearCv()">Hapus</button></div>
    <p class="muted small">Tebalkan huruf di kotak dengan jari atau mouse. Ulangi 5 kali, lalu coba tanpa contoh. Urutan goresan bisa dilihat di buku Irodori atau tabel kana.</p></div>`;
   modal.classList.remove('hidden');
-  const cv=document.getElementById('cv'), wrap=document.getElementById('cwrap'), r=wrap.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
+  const cv=document.getElementById('cv'), wrap=document.getElementById('cwrap'), r=wrap.getBoundingClientRect();
   document.getElementById('ghost').style.fontSize=(r.width*0.72/Math.max(1,ch.length*0.85))+'px';
+  window.clearCv=initCanvas(cv,wrap);
+}
+function initCanvas(cv,wrap){
+  const r=wrap.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
   cv.width=r.width*dpr; cv.height=r.height*dpr;
   const ctx=cv.getContext('2d'); ctx.scale(dpr,dpr); ctx.lineCap='round'; ctx.lineJoin='round'; ctx.lineWidth=Math.max(6,r.width/26); ctx.strokeStyle=getComputedStyle(document.body).color;
   let drawing=false; const pos=e=>{ const b=cv.getBoundingClientRect(); return [e.clientX-b.left,e.clientY-b.top]; };
   cv.onpointerdown=e=>{ drawing=true; cv.setPointerCapture(e.pointerId); const p=pos(e); ctx.beginPath(); ctx.moveTo(p[0],p[1]); ctx.lineTo(p[0]+0.1,p[1]+0.1); ctx.stroke(); };
   cv.onpointermove=e=>{ if(!drawing) return; const p=pos(e); ctx.lineTo(p[0],p[1]); ctx.stroke(); };
   cv.onpointerup=cv.onpointercancel=()=>{ drawing=false; };
-  window.clearCv=()=>ctx.clearRect(0,0,r.width,r.height);
+  return ()=>ctx.clearRect(0,0,r.width,r.height);
 }
 function toggleGhost(b){ const g=document.getElementById('ghost'); const hid=g.style.visibility==='hidden'; g.style.visibility=hid?'visible':'hidden'; b.textContent=hid?'Sembunyikan contoh':'Tampilkan contoh'; }
 function closeModal(){ modal.classList.add('hidden'); modal.innerHTML=''; }
@@ -693,7 +705,113 @@ function rateCard(g){
 }
 function renderSrsDone(){
   app.innerHTML=`<div class="card" style="text-align:center"><h1>Selesai! 🎉</h1><p>${V.count} kartu direview.</p><p class="muted small">Kembali besok untuk review berikutnya. Konsisten setiap hari lebih penting daripada lama belajarnya.</p></div>
-  <button class="btn pri big" onclick="V=null;go('home')">Kembali ke Beranda</button>`;
+  <button class="btn pri big" style="margin-bottom:10px" onclick="V=null;startPrac('lmean')">Lanjut: Latihan Mendengar 🎧</button>
+  <button class="btn big" onclick="V=null;go('home')">Kembali ke Beranda</button>`;
+}
+
+
+/* ================= LATIHAN: Listening, Speaking, Writing ================= */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let P=null, pracTab='listen', rec=null;
+function pracPool(){ const seen=VOCAB.filter(v=>S.srs[v.id]); return seen.length>=8?seen:VOCAB.slice(0,20); }
+function startPrac(mode){ if(mode==='speak'&&!SR){ toast('Browser ini belum mendukung mikrofon untuk bahasa Jepang. Pakai Google Chrome.',4000); return; }
+  P={mode,items:shuffle(pracPool()).slice(0,10),i:0,score:0,done:false}; prepPrac(); go('practice'); }
+function prepPrac(){ P.locked=false; P.counted=false; const v=P.items[P.i];
+  if(P.mode==='lmean'){ const ds=[]; for(const o of shuffle(VOCAB.filter(x=>x.m!==v.m))){ if(!ds.find(d=>d.m===o.m)) ds.push(o); if(ds.length===3) break; } P.opts=shuffle(ds.concat([v])); } }
+function stopRec(){ if(rec){ try{ rec.abort(); }catch(e){} rec=null; } }
+function nextPrac(){ stopRec(); P.i++; if(P.i>=P.items.length){ P.done=true; day().prac=(day().prac||0)+1; save(); } else prepPrac(); renderPractice(); }
+function quitPrac(){ stopRec(); P=null; renderPractice(); }
+function renderPractice(){
+  if(P) return P.done?renderPracDone():renderPracQ();
+  const few=VOCAB.filter(v=>S.srs[v.id]).length<8;
+  let html=`<h1>Latihan</h1><div class="seg">${[['listen','🎧 Listening'],['speak','🎤 Speaking'],['write','✍️ Writing']].map(([k,l])=>`<button class="${pracTab===k?'on':''}" onclick="pracTab='${k}';renderPractice()">${l}</button>`).join('')}</div>`;
+  if(few) html+=`<div class="card small muted">Kamu baru sedikit belajar kosakata, jadi latihan ini memakai 20 kata dasar dulu. Setelah belajar di tab Kosakata, latihan otomatis memakai kata yang sudah kamu pelajari.</div>`;
+  if(pracTab==='listen') html+=`<div class="card"><h2>🎧 Listening</h2><p class="small">Latih telinga mengenali kata tanpa melihat tulisannya. 10 soal per sesi.</p>
+    <button class="btn pri big" style="margin-bottom:10px" onclick="startPrac('lmean')">Dengar → Pilih Arti</button>
+    <button class="btn big" onclick="startPrac('ldict')">Dikte: Dengar → Ketik Romaji</button>
+    <p class="muted small">Tips: tebak dulu sebelum menekan 🐢 Pelan. Kalau sudah lancar, naikkan kecepatan suara di menu Lainnya.</p></div>
+    <div class="card small">Untuk mendengar huruf satu per satu, pakai mode <b>🔊 Dengar → Kana</b> di tab Kana → Kuis.</div>`;
+  if(pracTab==='speak') html+=`<div class="card"><h2>🎤 Speaking</h2><p class="small">Dengarkan contoh, lalu tekan 🎤 dan ucapkan katanya. Web akan menilai seberapa mirip ucapanmu.</p>
+    ${SR?'':'<p class="small" style="color:var(--bad)">Browser ini belum mendukung pengenalan suara bahasa Jepang. Buka web ini di <b>Google Chrome</b> (Android atau laptop).</p>'}
+    <button class="btn pri big" ${SR?'':'disabled'} onclick="startPrac('speak')">Mulai Tirukan Kata</button>
+    <p class="muted small">Saat pertama kali, browser akan meminta izin mikrofon. Pilih <b>Izinkan</b>. Skor hanya perkiraan kasar, jadi yang penting kamu rajin mengucapkan dengan suara keras.</p></div>`;
+  if(pracTab==='write') html+=`<div class="card"><h2>✍️ Writing</h2><p class="small">Lihat artinya, tulis katanya dalam hiragana/katakana di kotak, lalu cocokkan dengan jawaban.</p>
+    <button class="btn pri big" onclick="startPrac('write')">Mulai Tulis Kata</button>
+    <p class="muted small">Untuk latihan menulis per huruf, buka Kana → Tabel lalu ketuk hurufnya.</p></div>`;
+  app.innerHTML=html;
+}
+function wordBox(v){ return `<div class="flash" style="padding:8px">${v.k?`<div class="kj">${v.k}</div>`:''}<div class="kn">${v.j}</div><div class="ro">${esc(v.r)}</div><div class="mean">${esc(v.m)}</div></div>`; }
+function audioBtns(v){ return `<div class="row" style="justify-content:center;margin:6px 0 14px"><button class="icon" style="width:84px;height:84px;font-size:2rem" onclick='speak(${jsq(v.j)})'>🔊</button><button class="btn" onclick='speak(${jsq(v.j)},0.6)'>🐢 Pelan</button></div>`; }
+const NEXT_BTN=`<button class="btn pri big" style="margin-top:12px" onclick="nextPrac()">Lanjut ▶</button>`;
+function renderPracQ(){
+  const v=P.items[P.i];
+  let html=`<div class="row between"><button class="btn" onclick="quitPrac()">✕ Keluar</button><b>${P.i+1} / ${P.items.length}</b></div>
+  <div class="progress"><i style="width:${P.i/P.items.length*100}%"></i></div><div class="card">`;
+  if(P.mode==='lmean') html+=audioBtns(v)+`<p class="muted small" style="text-align:center">Apa arti kata yang kamu dengar?</p>
+    <div class="opts" style="grid-template-columns:1fr">${P.opts.map((o,i)=>`<button class="btn opt" style="font-size:1rem;padding:12px" id="p${i}" onclick="pracChoose(${i})">${esc(o.m)}</button>`).join('')}</div>`;
+  if(P.mode==='ldict') html+=audioBtns(v)+`<p class="muted small" style="text-align:center">Tulis dalam romaji apa yang kamu dengar</p>
+    <input type="text" id="pans" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="mis. arigatou" onkeydown="if(event.key==='Enter')pracType()">
+    <button class="btn pri big" style="margin-top:10px" id="pbtn" onclick="pracType()">Jawab</button>`;
+  if(P.mode==='speak') html+=wordBox(v)+`<div class="row" style="justify-content:center;margin:12px 0"><button class="btn" onclick='speak(${jsq(v.j)})'>🔊 Contoh</button><button class="btn" onclick='speak(${jsq(v.j)},0.6)'>🐢 Pelan</button></div>
+    <button class="btn pri big" id="micbtn" onclick="startRec()">🎤 Tekan lalu ucapkan</button>`;
+  if(P.mode==='write') html+=`<div style="text-align:center"><div class="muted small">Tulis dalam kana:</div><div style="font-size:1.4rem;font-weight:700">${esc(v.m)}</div><div class="muted">${esc(v.r)}</div>
+    <button class="btn" style="margin-top:6px" onclick='speak(${jsq(v.j)})'>🔊 Dengar</button></div>
+    <div class="cwrap" id="cwrap" style="aspect-ratio:2/1"><canvas id="cv"></canvas></div>
+    <div class="row"><button class="btn" onclick="clearCv()">Hapus</button><button class="btn pri" id="revbtn" onclick="pracReveal()">Lihat jawaban</button></div>`;
+  html+=`<div id="pres"></div></div>`;
+  if(P.mode==='speak') html+=`<button class="btn big" onclick="nextPrac()">Lewati / Lanjut ▶</button>`;
+  app.innerHTML=html;
+  if(P.mode==='lmean'||P.mode==='ldict') setTimeout(()=>speak(v.j),200);
+  if(P.mode==='ldict') document.getElementById('pans').focus();
+  if(P.mode==='write') window.clearCv=initCanvas(document.getElementById('cv'),document.getElementById('cwrap'));
+}
+function pracChoose(i){
+  if(P.locked) return; P.locked=true; const v=P.items[P.i], ok=P.opts[i].m===v.m;
+  document.getElementById('p'+i).classList.add(ok?'ok':'bad');
+  if(!ok) document.getElementById('p'+P.opts.findIndex(o=>o.m===v.m)).classList.add('ok');
+  if(ok) P.score++;
+  document.getElementById('pres').innerHTML=`<div class="fb ${ok?'ok':'bad'}">${ok?'Benar! ✓':'Kurang tepat'}</div>`+wordBox(v)+NEXT_BTN; speak(v.j);
+}
+function lenient(s){ return s.toLowerCase().replace(/[^a-z]/g,'').replace(/ou/g,'o').replace(/([aeiou])\1+/g,'$1'); }
+function pracType(){
+  if(P.locked) return; const val=document.getElementById('pans').value; if(!val.trim()) return;
+  P.locked=true; const v=P.items[P.i], ok=lenient(val)===lenient(v.r); if(ok) P.score++;
+  document.getElementById('pbtn').style.display='none';
+  document.getElementById('pres').innerHTML=`<div class="fb ${ok?'ok':'bad'}">${ok?'Benar! ✓':'Jawaban: '+esc(v.r)}</div>`+wordBox(v)+NEXT_BTN; speak(v.j);
+}
+function toHira(s){ return s.replace(/[ァ-ヶ]/g,ch=>String.fromCharCode(ch.charCodeAt(0)-0x60)); }
+function normJ(s){ return toHira(String(s)).replace(/[\s。、！？!?,.・「」]/g,''); }
+function lev(a,b){ const m=a.length,n=b.length,d=Array.from({length:m+1},(_,i)=>[i]); for(let j=1;j<=n;j++) d[0][j]=j;
+  for(let i=1;i<=m;i++) for(let j=1;j<=n;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); return d[m][n]; }
+function simScore(heard,v){
+  const targets=[v.j,v.k].filter(Boolean); const num=(v.m.match(/\((\d[\d.]*)\)/)||[])[1]; if(num) targets.push(num.replace(/\./g,''));
+  const A=normJ(heard); if(!A) return 0;
+  return Math.max(...targets.map(t=>{ const T=normJ(t); if(A===T) return 1; if(A.includes(T)) return 0.95; return Math.max(0,1-lev(A,T)/Math.max(A.length,T.length)); }));
+}
+function startRec(){
+  if(!SR) return; stopRec(); if(window.speechSynthesis) speechSynthesis.cancel();
+  const v=P.items[P.i], btn=document.getElementById('micbtn'), out=document.getElementById('pres');
+  rec=new SR(); rec.lang='ja-JP'; rec.interimResults=false; rec.maxAlternatives=5;
+  btn.textContent='🎙️ Mendengarkan... bicara sekarang'; btn.disabled=true;
+  rec.onresult=e=>{ const alts=[...e.results[0]].map(a=>a.transcript); const sc=Math.max(...alts.map(a=>simScore(a,v))); const pct=Math.round(sc*100);
+    if(sc>=0.7&&!P.counted){ P.score++; P.counted=true; }
+    out.innerHTML=`<div style="text-align:center;margin-top:12px"><div class="muted small">Terdengar:</div><div style="font-size:1.4rem">${esc(alts[0])}</div>
+      <div class="qbig" style="font-size:2.4rem;margin:6px 0;color:${sc>=0.7?'var(--ok)':'var(--bad)'}">${pct}%</div>
+      <div class="small">${sc>=0.9?'Sempurna! 🎉':sc>=0.7?'Bagus, hampir tepat 👍':'Belum pas. Dengarkan contohnya lalu coba lagi 💪'}</div></div>`; };
+  rec.onerror=e=>{ out.innerHTML=`<p class="fb bad small">${e.error==='not-allowed'||e.error==='service-not-allowed'?'Izin mikrofon ditolak. Izinkan mikrofon di pengaturan browser (ikon 🔒 di sebelah alamat web).':e.error==='no-speech'?'Suara tidak terdengar. Coba lagi dan bicara lebih keras.':e.error==='network'?'Pengenalan suara butuh koneksi internet.':'Terjadi kendala: '+esc(e.error)}</p>`; };
+  rec.onend=()=>{ rec=null; const b=document.getElementById('micbtn'); if(b){ b.disabled=false; b.textContent='🎤 Coba lagi'; } };
+  try{ rec.start(); }catch(e){ btn.disabled=false; btn.textContent='🎤 Tekan lalu ucapkan'; }
+}
+function pracReveal(){
+  if(P.locked) return; P.locked=true; const v=P.items[P.i]; document.getElementById('revbtn').style.display='none'; speak(v.j);
+  document.getElementById('pres').innerHTML=`<p class="muted small" style="text-align:center;margin-top:10px">Bandingkan tulisanmu dengan jawaban:</p>`+wordBox(v)+
+   `<div class="row" style="margin-top:10px"><button class="btn" style="flex:1;border-color:var(--bad)" onclick="nextPrac()">✗ Belum tepat</button><button class="btn" style="flex:1;border-color:var(--ok)" onclick="P.score++;nextPrac()">✓ Sudah benar</button></div>`;
+}
+function renderPracDone(){
+  const name={lmean:'Listening',ldict:'Dikte',speak:'Speaking',write:'Writing'}[P.mode];
+  app.innerHTML=`<div class="card" style="text-align:center"><h1>${name} selesai! 🎉</h1><div class="qbig" style="font-size:3.2rem;margin:6px 0">${P.score}/${P.items.length}</div>
+   <p class="muted small">Ulangi setiap hari. Telinga dan lidah butuh pembiasaan, bukan cuma hafalan.</p></div>
+   <div class="row"><button class="btn pri" onclick="startPrac(P.mode)">Ulangi</button><button class="btn" onclick="P=null;renderPractice()">Latihan lain</button><button class="btn" onclick="P=null;go('home')">Beranda</button></div>`;
 }
 
 /* ================= RENCANA ================= */
